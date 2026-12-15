@@ -61,8 +61,18 @@ export class FirebaseModule implements IFirebaseInstance {
         return this.database.ref(this.getPath(path));
     }
 
+    /** Reads never hang: the admin SDK's once('value') waits forever on a stalled connection or huge payload. */
+    private withTimeout<T>(op: string, path: string, p: Promise<T>): Promise<T> {
+        const ms = this.options!.readTimeoutMs!;
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Firebase ${op} timed out after ${ms}ms at "${path}" - narrow it (get_db_query with limitToFirst/limitToLast) or check its size with get_db_keys`)), ms);
+        });
+        return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+    }
+
     async get(path: string): Promise<any> {
-        const snapshot = await this.ref(path).once('value');
+        const snapshot = await this.withTimeout('get', path, this.ref(path).once('value'));
         return snapshot.val();
     }
 
@@ -74,7 +84,7 @@ export class FirebaseModule implements IFirebaseInstance {
         const cleanPath = resolvedPath === '/' ? '' : resolvedPath.replace(/\/$/, '');
         const token = await this.firebaseApp.options.credential!.getAccessToken();
         const url = `${databaseURL.replace(/\/$/, '')}/${cleanPath}.json?shallow=true&access_token=${token.access_token}`;
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: AbortSignal.timeout(this.options!.readTimeoutMs!) });
         if (!res.ok) throw new Error(`Firebase shallow GET failed: ${res.status} ${await res.text()}`);
         return res.json();
     }
@@ -104,7 +114,7 @@ export class FirebaseModule implements IFirebaseInstance {
         if (opts.limitToLast) ref = ref.limitToLast(opts.limitToLast);
         if (opts.startAt !== undefined) ref = ref.startAt(opts.startAt);
         if (opts.endAt !== undefined) ref = ref.endAt(opts.endAt);
-        const snapshot = await ref.once('value');
+        const snapshot = await this.withTimeout('query', path, ref.once('value'));
         return snapshot.val();
     }
 
@@ -142,4 +152,6 @@ export class FirebaseModuleOptions {
     databaseURL?: string = process.env.FIREBASE_DATABASE_URL || '';
     basePath = '/';
     appName?: string;
+    /** Max ms for a read (get/query/shallow) before it fails with a narrowing hint. */
+    readTimeoutMs = Number(process.env.FIREBASE_READ_TIMEOUT_MS) || 60_000;
 }
