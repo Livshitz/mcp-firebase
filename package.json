@@ -1,6 +1,10 @@
 {
   "name": "@livx.cc/mcp-firebase",
   "version": "0.1.21",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Livshitz/mcp-firebase.git"
+  },
   "description": "Standalone Firebase RTDB MCP server — query, update, and manage any Firebase RTDB instance via AI agents",
   "files": [
     "src/"
